@@ -45,7 +45,7 @@ services:
           memory: ${MAKEPAD_POSTGRES_MEMORY_RESERVATION:-512M}
 
   runtrace_backup:
-    image: ${POSTGRES_IMAGE:-postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f}
+    image: ${POSTGRES_IMAGE:-postgres:19-alpine@sha256:5486f5ec5895b1865a92723024e364ed90d09f3def5380251a0523df50608baa}
     user: "70:70"
     command:
       - /usr/local/bin/run-runtrace-backup-loop.sh
