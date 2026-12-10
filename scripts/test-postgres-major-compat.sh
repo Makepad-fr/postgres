@@ -66,7 +66,9 @@ for _ in {1..30}; do
 done
 [[ $(docker inspect "$probe" --format '{{.State.Running}}') == false ]]
 [[ $(docker inspect "$probe" --format '{{.State.ExitCode}}') != 0 ]]
-docker logs "$probe" 2>&1 | grep -q 'database files are incompatible with server'
+# Consume the whole log stream: grep -q can close the pipe early and make
+# Docker exit with SIGPIPE under pipefail even when the expected error exists.
+docker logs "$probe" 2>&1 | grep 'database files are incompatible with server' >/dev/null
 docker rm "$probe" >/dev/null
 docker start "$legacy" >/dev/null
 ready "$legacy"

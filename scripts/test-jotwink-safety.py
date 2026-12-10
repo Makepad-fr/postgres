@@ -70,9 +70,13 @@ class DatabaseGuard(unittest.TestCase):
             return command('docker','exec','-i',container,'psql','-U','postgres','-d',database,'-XAt','-v','ON_ERROR_STOP=1','-v','expected_database='+expected,input=text)
         try:
             command('docker','run','-d','--network','none','--name',container,'--tmpfs','/var/lib/postgresql/data','-e','POSTGRES_PASSWORD=disposable-fixture-password',image)
+            # The initialization server accepts Unix sockets before the final server starts.
+            # TCP readiness excludes that temporary server and its shutdown race.
             for _ in range(30):
-                if subprocess.run(['docker','exec',container,'pg_isready','-U','postgres'],capture_output=True).returncode==0:break
+                if subprocess.run(['docker','exec',container,'pg_isready','-h','127.0.0.1','-U','postgres'],capture_output=True).returncode==0:break
                 time.sleep(1)
+            else:
+                self.fail('Disposable PostgreSQL server did not become ready over TCP')
             sql('postgres','CREATE DATABASE jotwink; CREATE DATABASE jotwink_restore_test; CREATE DATABASE keycloak_jotwink_restore_test;')
             self.assertEqual(sql('jotwink',query),'f')
             self.assertEqual(sql('jotwink_restore_test',query),'t')
