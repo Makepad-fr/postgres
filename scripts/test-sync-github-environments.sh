@@ -358,9 +358,28 @@ jq '(.entries[0].destination) = "ADVERSARIAL_SECRET"' "${inventory}" >"${candida
 run_helper 1 "${candidate_root}/scripts/sync-github-environments.sh" --check --environment canary
 grep -Fq 'credential inventory changed without review' <<<"${output}"
 
-if rg -n 'JIT|just-in-time|ephemeral runner|runner group|GitHub App|OAuth App|POSTGRES_PR_CHECK|POSTGRES_CI_LAUNCHER' \
-  "${inventory}" "${helper}"; then
-  echo 'credential sync regained runner or App authority' >&2
+# grep is already required by this fixture. A missing reader or unreadable
+# input must not be interpreted as absence of forbidden authority.
+check_authority() {
+  local status
+  if grep -En 'JIT|just-in-time|ephemeral runner|runner group|GitHub App|OAuth App|POSTGRES_PR_CHECK|POSTGRES_CI_LAUNCHER' "$@"; then
+    return 1
+  else
+    status=$?
+    [[ "$status" == 1 ]]
+  fi
+}
+printf '%s\n' 'GitHub App' >"${test_root}/forbidden-authority"
+if check_authority "${test_root}/forbidden-authority" >/dev/null 2>&1; then
+  echo 'authority check accepted forbidden content' >&2
+  exit 1
+fi
+if check_authority "${test_root}/missing-authority" >/dev/null 2>&1; then
+  echo 'authority check accepted unreadable input' >&2
+  exit 1
+fi
+if ! check_authority "${inventory}" "${helper}"; then
+  echo 'credential authority check failed or regained runner or App authority' >&2
   exit 1
 fi
 
