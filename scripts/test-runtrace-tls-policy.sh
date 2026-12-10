@@ -81,7 +81,7 @@ docker run -d --name "${container_name}" \
   -c ssl_key_file=/run/postgres-tls/server.key \
   -c hba_file=/run/postgres-tls/pg_hba.conf >/dev/null
 
-source "${script_dir}/lib/wait-test-postgres.sh"
+source "${repo_root}/scripts/lib/wait-test-postgres.sh"
 if ! wait_test_postgres "${container_name}" runtrace_app runtrace; then
   docker logs "${container_name}" >&2
   echo "PostgreSQL TLS test instance did not become ready." >&2
