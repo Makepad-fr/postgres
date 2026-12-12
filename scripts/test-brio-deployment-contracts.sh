@@ -93,7 +93,7 @@ require("actions/upload-artifact@" not in release_workflow, "release orchestrato
 require("pull_request:" in ci_workflow and "pull_request_target:" not in ci_workflow, "PR CI must use the native pull-request event")
 require("github.event.pull_request.head.repo.full_name == github.repository" in ci_workflow, "PR CI must reject forks")
 require("ref: ${{ github.event.pull_request.head.sha }}" in ci_workflow, "PR CI must check out the exact head")
-require(ci_workflow.count("runs-on: [self-hosted, linux, x64, makepad]") == 2, "PR and protected-main CI must use the existing Makepad Linux runner")
+require(ci_workflow.count("runs-on: makepad-sandbox-ci-postgres") == 2, "CI must use the isolated PostgreSQL sandbox")
 for marker in (
     "name: Verify Keycloak Cohort Restore Compatibility",
     "keycloak-cohort-restore-evidence-${{ github.run_id }}-${{ github.run_attempt }}",

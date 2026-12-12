@@ -661,7 +661,10 @@ for workflow_path in workflow_paths:
         require("secrets." not in workflow_text, "Disposable Fashion tests must not receive production secrets.")
         continue
     runs_on_count = len(re.findall(r"(?m)^    runs-on:", workflow_text))
-    existing_runner_count = workflow_text.count("    runs-on: [self-hosted, linux, x64, makepad]")
+    expected_runner = "[self-hosted, linux, x64, makepad]"
+    if workflow_path.name in {"ci.yml", "jotwink-safety.yml"}:
+        expected_runner = "makepad-sandbox-ci-postgres"
+    existing_runner_count = workflow_text.splitlines().count("    runs-on: " + expected_runner)
     require(runs_on_count > 0, f"Workflow {workflow_path.name} must define at least one job runner.")
     require(
         runs_on_count == existing_runner_count,
@@ -779,7 +782,7 @@ require('[[ "${GITHUB_REF}" == "refs/heads/main" ]]' in manual_deploy_workflow, 
 require("pull_request:" in ci_workflow and "pull_request_target:" not in ci_workflow, "PR CI must use the native pull-request event.")
 require("github.event.pull_request.head.repo.full_name == github.repository" in ci_workflow, "PR CI must reject forks.")
 require("ref: ${{ github.event.pull_request.head.sha }}" in ci_workflow, "PR CI must check out the exact candidate head.")
-require(ci_workflow.count("runs-on: [self-hosted, linux, x64, makepad]") == 2, "PR and protected-main CI must use the existing Makepad Linux runner.")
+require(ci_workflow.count("runs-on: makepad-sandbox-ci-postgres") == 2, "CI must use the isolated PostgreSQL sandbox.")
 require("permissions:\n  contents: read" in ci_workflow, "CI must keep default permissions read-only.")
 require('"${RUNNER_TEMP}"/postgres-deploy-*|"${RUNNER_TEMP}"/postgres-brio-canary-runtime-*|"${RUNNER_TEMP}"/postgres-brio-vif-runtime-*' in manual_deploy_workflow, "Cleanup must allow only the exact job-scoped deployment directory prefixes.")
 require("for cleanup_target in" in manual_deploy_workflow, "Manual workflow cleanup must use a narrowly named cleanup target variable.")

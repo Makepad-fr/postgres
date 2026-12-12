@@ -1,5 +1,7 @@
 self-hosted-runner:
   labels:
+    - makepad-sandbox-ci-postgres
     - makepad
+    - makepad-sandbox-deploy-postgres
     # Hosted image verified by Fashion and Amiary CI; absent from actionlint 1.7.7 catalog.
     - ubuntu-26.04
