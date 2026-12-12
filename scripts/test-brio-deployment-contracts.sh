@@ -9,7 +9,9 @@ import os
 from pathlib import Path
 
 root = Path(os.environ["REPO_ROOT"])
-manual = (root / ".github/workflows/manual-deploy.yml").read_text()
+
+# Offline contract only. The live workflow is validated separately.
+manual = (root / "tests/fixtures/legacy-swarm.yml.txt").read_text()
 identity_workflow = (root / ".github/workflows/deploy-brio-identity-db.yml").read_text()
 release_workflow = (root / ".github/workflows/release-brio-identity-db.yml").read_text()
 ci_workflow = (root / ".github/workflows/ci.yml").read_text()

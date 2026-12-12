@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   deploy:
-    runs-on: [self-hosted, linux, x64, makepad]
+    runs-on: makepad-sandbox-deploy-postgres
     environment: staging-brio-identity-db
     timeout-minutes: 60
     steps:

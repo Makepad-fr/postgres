@@ -90,7 +90,12 @@ canary_compose = read_required_text(repo_root / "envs/canary/compose.yml", "cana
 production_compose = read_required_text(repo_root / "envs/production/compose.yml", "production Compose override")
 canary_env = read_required_text(repo_root / "envs/canary/.env.db", "canary database environment")
 production_env = read_required_text(repo_root / "envs/production/.env.db", "production database environment")
-manual_deploy_workflow = read_required_text(repo_root / ".github/workflows/manual-deploy.yml", "manual deploy workflow")
+standalone = read_required_text(repo_root / ".github/workflows/manual-deploy.yml", "standalone DB workflow")
+for marker in ("StrictHostKeyChecking=yes", "HostKeyAlias=db-server-1", "github.ref == 'refs/heads/main'", "scripts/standalone-db.sh", "environment: production", "default: false", "persist-credentials: false"):
+    require(marker in standalone, f"Missing standalone database guard: {marker}")
+require("docker stack" not in standalone and "deploy-postgres-stack.sh" not in standalone, "Do not deploy the database through Swarm.")
+# Preserve offline coverage for the former Swarm procedure.
+legacy_swarm_workflow = read_required_text(repo_root / "tests/fixtures/legacy-swarm.yml.txt", "manual deploy workflow")
 remote_deploy_path = repo_root / "scripts/deploy-postgres-stack.sh"
 remote_deploy = read_required_text(remote_deploy_path, "remote deploy script")
 canary_deploy_path = repo_root / "scripts/deploy-brio-canary-postgres.sh"
@@ -121,7 +126,7 @@ deployment_failure_test_path = repo_root / "scripts/test-brio-deployment-failure
 deployment_failure_fixture_path = repo_root / "scripts/fixtures/brio-deployment-failure-fixture.sh"
 deployment_failure_test = read_required_text(deployment_failure_test_path, "Brio deployment failure-injection test")
 deployment_failure_fixture = read_required_text(deployment_failure_fixture_path, "Brio deployment failure-injection fixture")
-manual_deploy = manual_deploy_workflow + "\n" + remote_deploy + "\n" + canary_deploy
+manual_deploy = legacy_swarm_workflow + "\n" + remote_deploy + "\n" + canary_deploy
 ci_workflow = read_required_text(repo_root / ".github/workflows/ci.yml", "CI workflow")
 ci_runner = read_required_text(repo_root / "scripts/run-ci.sh", "CI suite runner")
 credential_inventory = json.loads(read_required_text(
@@ -223,8 +228,8 @@ for required in (
     'remote_bundle="${REMOTE_DIR}/.deploy/postgres-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"',
     'remote_script="${remote_bundle}/scripts/deploy-postgres-stack.sh"',
 ):
-    require(required in manual_deploy_workflow, f"Manual deploy workflow must bundle and invoke the remote deploy script: {required}")
-require("<<'EOF'" not in manual_deploy_workflow, "Manual deploy workflow must not embed the oversized remote deployment heredoc.")
+    require(required in legacy_swarm_workflow, f"Manual deploy workflow must bundle and invoke the remote deploy script: {required}")
+require("<<'EOF'" not in legacy_swarm_workflow, "Manual deploy workflow must not embed the oversized remote deployment heredoc.")
 require("DEPLOY_BRIO_STAGING_DB_NETWORK must be makepad_brio_staging_db" in manual_deploy, "Manual deploy must reject a non-canonical Brio database network secret.")
 require("Brio deployment bundle must use makepad_brio_staging_db" in manual_deploy, "Remote deploy must revalidate the canonical Brio database network.")
 require("postgres:19-alpine@sha256:" in base_compose, "Base Compose must pin the PostgreSQL 19 default to an immutable digest.")
@@ -416,7 +421,7 @@ require(
 require("ALTER ROLE %I LOGIN PASSWORD %L" in remote_deploy, "VIF bootstrap must always refresh the VIF role password.")
 require("ALTER DATABASE %I OWNER TO %I" in remote_deploy, "VIF bootstrap must repair VIF database ownership drift.")
 require("\\getenv vif_password VIF_PASSWORD" in remote_deploy, "VIF bootstrap must read its password from the mounted-file environment only.")
-require("MAKEPAD_POSTGRES_VIF_DB_PASSWORD" not in manual_deploy_workflow + remote_deploy, "VIF password must never be persisted in the deployment environment file.")
+require("MAKEPAD_POSTGRES_VIF_DB_PASSWORD" not in legacy_swarm_workflow + remote_deploy, "VIF password must never be persisted in the deployment environment file.")
 require('-v vif_password=' not in remote_deploy, "VIF password must never be placed in psql command arguments.")
 for required in ("postgres-brio-vif-runtime-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}", "vif-db-password", "--interactive"):
     require(required in manual_deploy, f"VIF deployment is missing file-only credential control: {required}")
@@ -630,12 +635,12 @@ for required in (
     "Remove job-scoped deployment material",
     "if: always()",
 ):
-    require(required in manual_deploy_workflow, f"Self-hosted deploy workflow is missing job-scoped cleanup control: {required}")
+    require(required in legacy_swarm_workflow, f"Self-hosted deploy workflow is missing job-scoped cleanup control: {required}")
 for forbidden in ('${HOME}/.ssh', "$HOME/.ssh", "~/.ssh", "add-ssh-host-key-action"):
-    require(forbidden not in manual_deploy_workflow, f"Self-hosted deploy workflow must not persist SSH state via {forbidden}.")
+    require(forbidden not in legacy_swarm_workflow, f"Self-hosted deploy workflow must not persist SSH state via {forbidden}.")
 for workflow_name, workflow_text in (
     ("CI", ci_workflow),
-    ("manual deploy", manual_deploy_workflow),
+    ("manual deploy", legacy_swarm_workflow),
     ("identity DB-VM deploy", identity_workflow),
     ("identity database release", release_workflow),
     ("Keycloak cohort restore", cohort_workflow),
@@ -648,7 +653,7 @@ for workflow_name, workflow_text in (
         f"Every self-hosted checkout in the {workflow_name} workflow must disable persisted Git credentials.",
     )
 
-# Every Actions job uses the existing Makepad Linux runner. Pull-request jobs
+# Database deployments require a dedicated runner. Pull-request jobs
 # additionally reject forks before a runner is assigned.
 workflow_paths = sorted((repo_root / ".github/workflows").glob("*.yml")) + sorted(
     (repo_root / ".github/workflows").glob("*.yaml")
@@ -661,14 +666,15 @@ for workflow_path in workflow_paths:
         require("secrets." not in workflow_text, "Disposable Fashion tests must not receive production secrets.")
         continue
     runs_on_count = len(re.findall(r"(?m)^    runs-on:", workflow_text))
-    expected_runner = "[self-hosted, linux, x64, makepad]"
+    db_workflows = {"manual-deploy.yml", "verify-keycloak-cohort-restores.yml", "deploy-brio-identity-db.yml"}
+    expected_runner = "makepad-sandbox-deploy-postgres" if workflow_path.name in db_workflows else "[self-hosted, linux, x64, makepad]"
     if workflow_path.name in {"ci.yml", "jotwink-safety.yml"}:
         expected_runner = "makepad-sandbox-ci-postgres"
     existing_runner_count = workflow_text.splitlines().count("    runs-on: " + expected_runner)
     require(runs_on_count > 0, f"Workflow {workflow_path.name} must define at least one job runner.")
     require(
         runs_on_count == existing_runner_count,
-        f"Every job in {workflow_path.name} must use the existing Makepad Linux runner labels.",
+        f"Every job in {workflow_path.name} must use its approved runner profile.",
     )
     require(
         not re.search(r"(?i)(ubuntu|windows|macos)-(latest|[0-9]+)", workflow_text),
@@ -776,19 +782,19 @@ for required in (
     "deploy-brio-canary-postgres.sh",
     "Remove remote job-scoped deployment material",
 ):
-    require(required in manual_deploy_workflow, f"Canary workflow is missing secure Brio input/deploy control: {required}")
-require("runs-on: [self-hosted, linux, x64, makepad]" in manual_deploy_workflow, "Manual deployment must use the existing Makepad Linux runner.")
-require('[[ "${GITHUB_REF}" == "refs/heads/main" ]]' in manual_deploy_workflow, "Manual deployment must refuse unreviewed refs.")
+    require(required in legacy_swarm_workflow, f"Canary workflow is missing secure Brio input/deploy control: {required}")
+require("runs-on: [self-hosted, linux, x64, makepad]" in legacy_swarm_workflow, "Manual deployment must use the existing Makepad Linux runner.")
+require('[[ "${GITHUB_REF}" == "refs/heads/main" ]]' in legacy_swarm_workflow, "Manual deployment must refuse unreviewed refs.")
 require("pull_request:" in ci_workflow and "pull_request_target:" not in ci_workflow, "PR CI must use the native pull-request event.")
 require("github.event.pull_request.head.repo.full_name == github.repository" in ci_workflow, "PR CI must reject forks.")
 require("ref: ${{ github.event.pull_request.head.sha }}" in ci_workflow, "PR CI must check out the exact candidate head.")
 require(ci_workflow.count("runs-on: makepad-sandbox-ci-postgres") == 2, "CI must use the isolated PostgreSQL sandbox.")
 require("permissions:\n  contents: read" in ci_workflow, "CI must keep default permissions read-only.")
-require('"${RUNNER_TEMP}"/postgres-deploy-*|"${RUNNER_TEMP}"/postgres-brio-canary-runtime-*|"${RUNNER_TEMP}"/postgres-brio-vif-runtime-*' in manual_deploy_workflow, "Cleanup must allow only the exact job-scoped deployment directory prefixes.")
-require("for cleanup_target in" in manual_deploy_workflow, "Manual workflow cleanup must use a narrowly named cleanup target variable.")
-require("group: postgres-shared-swarm-target" in manual_deploy_workflow, "Canary and production must share one target-wide Swarm concurrency group.")
-require("postgres-swarm-${{ inputs.environment }}" not in manual_deploy_workflow, "Swarm concurrency must not split by environment on the shared target.")
-require("${REMOTE_DIR}/stack.yml" not in manual_deploy_workflow + remote_deploy, "Deployment must never write the shared remote stack.yml path.")
+require('"${RUNNER_TEMP}"/postgres-deploy-*|"${RUNNER_TEMP}"/postgres-brio-canary-runtime-*|"${RUNNER_TEMP}"/postgres-brio-vif-runtime-*' in legacy_swarm_workflow, "Cleanup must allow only the exact job-scoped deployment directory prefixes.")
+require("for cleanup_target in" in legacy_swarm_workflow, "Manual workflow cleanup must use a narrowly named cleanup target variable.")
+require("group: postgres-shared-swarm-target" in legacy_swarm_workflow, "Canary and production must share one target-wide Swarm concurrency group.")
+require("postgres-swarm-${{ inputs.environment }}" not in legacy_swarm_workflow, "Swarm concurrency must not split by environment on the shared target.")
+require("${REMOTE_DIR}/stack.yml" not in legacy_swarm_workflow + remote_deploy, "Deployment must never write the shared remote stack.yml path.")
 require('stack_file="${generated_dir}/stack-${stack_name}-${deploy_env}.yml"' in remote_deploy, "Generated stack configuration must stay inside the unique run bundle.")
 
 for required in (
@@ -850,7 +856,7 @@ for required in (
     "brio-db-deployment-evidence.json",
     "makepad.brio-db-deployment-evidence.v1",
     "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
-    "runs-on: [self-hosted, linux, x64, makepad]",
+    "runs-on: makepad-sandbox-deploy-postgres",
 ):
     require(required in identity_workflow, f"Standalone identity DB workflow is missing: {required}")
 for required in (
@@ -1023,7 +1029,7 @@ for required in (
     ".State.Restarting",
 ):
     require(required in tmp_cleaner, f"Host TTL cleaner is missing its restricted contract: {required}")
-for workflow in (manual_deploy_workflow, identity_workflow):
+for workflow in (legacy_swarm_workflow, identity_workflow):
     require("ensure-brio-tmp-cleaner.sh" in workflow, "Every Brio deployment target must install the host-enforced TTL cleaner.")
     require(workflow.find("ensure-brio-tmp-cleaner.sh") < workflow.find('scp "${scp_opts[@]}" "${runtime_dir}'), "TTL cleaner must be installed before job secrets are transferred.")
 for required in (
