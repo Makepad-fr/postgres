@@ -10,7 +10,7 @@
 
 ## Placement
 
-- PostgreSQL is pinned with `node.labels.infra.makepad.postgres == true`.
+- Deploy only through standalone Compose on db-server-1. Swarm placement rules are historical fixtures.
 
 ## Documentation
 

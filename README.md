@@ -1,5 +1,20 @@
 # Makepad Postgres
 
+## Standalone database operations
+
+The manual workflow runs on `makepad-sandbox-deploy-postgres` from the default branch with the
+production environment. Its only SSH destination is db-server-1 on port 22.
+Use the restricted makepad account and the existing deployment key. The
+workflow pins the server Ed25519 public key. Update the pin only after
+independent verification when rotating the host key.
+
+The default mode checks the live Compose definition, pinned image, existing
+container, data and read-only mounts, network mode and health. Explicit
+`apply` can start the existing service. It never replaces a container,
+pulls an upgrade or initializes a new deployment. Missing infrastructure,
+version changes and data recovery require a separate reviewed procedure.
+The running PostgreSQL 16 image and VM environment take precedence over repository defaults. The old Swarm workflow is an offline regression fixture only.
+
 ## Brio shared database deployment
 
 Brio staging uses the existing standalone PostgreSQL instance on `hetzner-db-vm`,
@@ -101,8 +116,7 @@ Identity Database` workflow on the standalone database VM. The production
 Swarm override contains no Brio identity backup service and must never be used
 to bootstrap or back up the Brio Keycloak database.
 
-CI and deployment workflows use the existing Makepad self-hosted Linux runner
-with the exact `self-hosted`, `Linux`, `X64`, and `makepad` labels. Pull-request
+General CI uses the shared Linux labels. Database operations use the restricted PostgreSQL deployment profile. Pull-request
 jobs reject forks before a runner is assigned, check out the exact candidate
 head, receive no protected environment, and run with read-only repository
 permissions. Deployment workflows reject every Git ref except `main`; configure
